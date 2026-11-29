@@ -810,15 +810,49 @@ func TestParseEnvBinding(t *testing.T) {
 		want  EnvBinding
 	}{
 		{"env:TOKEN", EnvBinding{Name: "TOKEN", From: "TOKEN", Reference: true}},
+		{"env?:TOKEN", EnvBinding{Name: "TOKEN", From: "TOKEN", Reference: true, Optional: true}},
 		{"session:id", EnvBinding{Name: "SESSION", From: "id", Reference: true, Scope: SessionScope}},
 		{"scope:url", EnvBinding{Name: "GIT_FEEDBACK_URL", From: "url", Reference: true, Scope: ScopeScope}},
 		{"plain-literal", EnvBinding{Name: "PLAIN", Value: "plain-literal"}},
 		{"env:", EnvBinding{Name: "BARE", Reference: true}},
+		{"env?:", EnvBinding{Name: "BARE_OPT", Reference: true, Optional: true}},
 		{"scope:", EnvBinding{Name: "BARE_SCOPE", Reference: true, Scope: ScopeScope}},
 	}
 	for _, c := range cases {
 		if got := ParseEnvBinding(c.want.Name, c.value); got != c.want {
 			t.Errorf("ParseEnvBinding(%q) = %+v, want %+v", c.value, got, c.want)
 		}
+	}
+}
+
+func TestResolveEnvOptional(t *testing.T) {
+	p := &Plan{
+		Env: []EnvBinding{
+			ParseEnvBinding("PRESENT", "env?:HOST_PRESENT"),
+			ParseEnvBinding("EMPTY", "env?:HOST_EMPTY"),
+			ParseEnvBinding("ABSENT", "env?:HOST_ABSENT"),
+			ParseEnvBinding("LITERAL", "ok"),
+		},
+	}
+	host := map[string]string{
+		"HOST_PRESENT": "val",
+		"HOST_EMPTY":   "",
+	}
+	got, err := p.ResolveEnv(func(k string) (string, bool) {
+		v, ok := host[k]
+		return v, ok
+	})
+	if err != nil {
+		t.Fatalf("ResolveEnv: %v", err)
+	}
+	want := []string{"PRESENT=val", "EMPTY=", "LITERAL=ok"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("ResolveEnv = %v, want %v", got, want)
+	}
+
+	// Bare `env?:` names no variable and still fails closed.
+	bare := &Plan{Env: []EnvBinding{ParseEnvBinding("BAD", "env?:")}}
+	if _, err := bare.ResolveEnv(func(string) (string, bool) { return "", false }); err == nil {
+		t.Fatal("bare env?: resolved, want error")
 	}
 }

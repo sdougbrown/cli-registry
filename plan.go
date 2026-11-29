@@ -48,6 +48,7 @@ type EnvBinding struct {
 	Value     string
 	From      string
 	Reference bool
+	Optional  bool
 	Scope     string
 }
 
@@ -61,6 +62,9 @@ type EnvBinding struct {
 func ParseEnvBinding(name, value string) EnvBinding {
 	if from, ok := strings.CutPrefix(value, "env:"); ok {
 		return EnvBinding{Name: name, From: from, Reference: true}
+	}
+	if from, ok := strings.CutPrefix(value, "env?:"); ok {
+		return EnvBinding{Name: name, From: from, Reference: true, Optional: true}
 	}
 	if from, ok := strings.CutPrefix(value, SessionScope+":"); ok {
 		return EnvBinding{Name: name, From: from, Reference: true, Scope: SessionScope}
@@ -225,6 +229,9 @@ func (p *Plan) ResolveEnvScoped(getenv func(string) (string, bool), scoped Scope
 			}
 			v, ok := getenv(b.From)
 			if !ok {
+				if b.Optional {
+					continue
+				}
 				return nil, fmt.Errorf("referenced env %q not present", b.From)
 			}
 			set(b.Name, v)
