@@ -138,7 +138,8 @@ if err != nil {
 res, err := p.Finish(out) // classifies exactly like Call
 ```
 
-`Plan` touches no process and reads no environment, so an `env:NAME` reference
+`Plan` touches no process and reads no environment, so an `env:NAME` (required)
+or `env?:NAME` (optional — omitted when absent) reference
 resolves against whatever environment the host passes to `ResolveEnv`, not the
 process environment. A `session:NAME` or `scope:NAME` value is a scoped
 reference: it stays

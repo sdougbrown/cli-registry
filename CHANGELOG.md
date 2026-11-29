@@ -8,6 +8,11 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
+- `env?:NAME` optional host-environment references: parsed by
+  `ParseEnvBinding` with `Reference: true, Optional: true`. Resolved against
+  the host lookup like `env:NAME`, but silently omitted when absent instead
+  of failing resolution. Bare `env?:` still fails closed as a missing
+  reference.
 - `json` binding style for `object`- and `array`-valued properties: the
   value is serialized with JSON and supplied to the child's stdin, with the
   schema's constraints applied and no added byte limit. At most one stdin

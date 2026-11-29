@@ -62,8 +62,9 @@
 //	    Name      string
 //	    Value     string // a literal, when Reference is false
 //	    From      string // what a reference points at
-//	    Reference bool   // true for a reference; From may be empty for `env:`
-//	    Scope     string // "" for an `env:NAME` host reference; "session" or "scope" for a scoped reference
+//	    Reference bool   // true for a reference; From may be empty for `env:` / `env?:`
+//	    Optional  bool   // true for an `env?:NAME` reference omitted when absent
+//	    Scope     string // "" for an `env:NAME` / `env?:NAME` host reference; "session" or "scope" for a scoped reference
 //	}
 //	var BenignEnv []string        // variables Call copies from the host by default
 //
