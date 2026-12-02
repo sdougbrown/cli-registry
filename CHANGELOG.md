@@ -8,6 +8,13 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
+- Per-tool `background` declaration: `"never"`, `"allowed"` (the default when
+  absent) or `"always"`, compiled to `Tool.Background`. It tells a host that
+  can run a call as a job outliving it whether to offer the tool that way;
+  `"always"` fits a command that returns as soon as it hands work to something
+  else. The library declares the mode and starts no job, and a value other than
+  the three named fails the load as a `*DefinitionError`.
+  `specs/manifest.md` states the semantics.
 - `env?:NAME` optional host-environment references: parsed by
   `ParseEnvBinding` with `Reference: true, Optional: true`. Resolved against
   the host lookup like `env:NAME`, but silently omitted when absent instead

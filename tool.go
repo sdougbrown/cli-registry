@@ -22,6 +22,22 @@ type Tool struct {
 	// InputSchema is the tool's argument JSON Schema (an object schema), used
 	// for descriptors (MCP tools/list) and downstream function-calling.
 	InputSchema map[string]any
+	// Background is the tool's declared background mode. A host that can run a
+	// call as a job outliving it reads it; the library itself does nothing
+	// with it.
+	Background Background
+}
+
+// descriptor returns the public Tool for a compiled tool. Every path that
+// hands a tool to a host goes through here, so the descriptor a caller reads
+// is the same whichever accessor it uses.
+func (t *tool) descriptor() Tool {
+	return Tool{
+		Name:        t.name,
+		Description: t.description,
+		InputSchema: t.inputSchemaRaw,
+		Background:  t.background,
+	}
 }
 
 // tool is the internal compiled representation.
@@ -32,6 +48,7 @@ type tool struct {
 	env            map[string]string
 	cwd            *cwdScope
 	timeout        time.Duration
+	background     Background
 	output         outputConfig
 	schema         *schema.ValueSchema
 	inputSchemaRaw map[string]any
@@ -69,6 +86,7 @@ type toolDef struct {
 		Roots []string `json:"roots"`
 	} `json:"cwd"`
 	Timeout     string          `json:"timeout"`
+	Background  string          `json:"background"`
 	InputSchema map[string]any  `json:"inputSchema"`
 	InputRules  json.RawMessage `json:"inputRules"`
 	Bindings    []*struct {
@@ -134,6 +152,12 @@ func (r *Registry) compileTool(doc *manifest.Document, name string) error {
 	} else {
 		t.timeout = 30 * time.Second // mandatory-safe default
 	}
+
+	background, err := parseBackground(def.Background)
+	if err != nil {
+		return err
+	}
+	t.background = background
 
 	if def.Output != nil {
 		if def.Output.Mode != "" {

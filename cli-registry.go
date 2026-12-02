@@ -165,12 +165,7 @@ func Load(paths ...string) (*Registry, error) {
 func (r *Registry) Tools() []Tool {
 	out := make([]Tool, 0, len(r.order))
 	for _, name := range r.order {
-		t := r.tools[name]
-		out = append(out, Tool{
-			Name:        t.name,
-			Description: t.description,
-			InputSchema: t.inputSchemaRaw,
-		})
+		out = append(out, r.tools[name].descriptor())
 	}
 	return out
 }
@@ -181,7 +176,7 @@ func (r *Registry) Lookup(name string) (Tool, bool) {
 	if !ok {
 		return Tool{}, false
 	}
-	return Tool{Name: t.name, Description: t.description, InputSchema: t.inputSchemaRaw}, true
+	return t.descriptor(), true
 }
 
 // EnvBindings returns the env bindings the named tool's manifest declares,

@@ -26,6 +26,7 @@ Each tool:
 | `env` | map | no | allow-list; value is literal, `"env:NAME"` (required host env → child), `"env?:NAME"` (optional host env → child, omitted when absent), `"session:NAME"` (scoped reference; `session:id` names the host's session value), or `"scope:NAME"` (scoped reference; the host validates the name against the tool's declared scope and resolves it) |
 | `cwd` | object | no | `{ mode: "allow"|"inherit", roots: []string }`; relative roots resolve against the manifest file |
 | `timeout` | string (Go duration) | yes | mandatory |
+| `background` | string | no | `"never"`, `"allowed"` (default), or `"always"`; see background semantics |
 | `inputSchema` | object | yes | **one** JSON Schema per tool (below) |
 | `inputRules` | array | no | Umpire rules over the tool's own properties (below) |
 | `bindings` | object/array | yes | input binding table keyed by top-level property (see argv.md) |
@@ -157,3 +158,20 @@ of which are required.
 - `allow`: each relative `root` canonicalizes against the manifest file's directory;
   the resolved cwd must canonically fall within an allowed root, else execution fails.
 - `inherit`: child inherits the parent process cwd (caller-plumbed, not global `os.Chdir`).
+
+## Background semantics
+
+`background` declares how a host that can run a call as a job outliving the
+call should offer the tool. It is a declaration, not something the registry
+enforces: the library starts no job, and a call through it always runs to
+completion. A host that cannot run jobs ignores the field.
+
+- `never`: every call runs synchronously, to completion.
+- `allowed` (the default when the field is absent or empty): a call runs as a
+  job when the caller asks for one.
+- `always`: every call runs as a job. This is for a command that returns as
+  soon as it hands work to something else, so a synchronous call would report a
+  start and leave the caller no way to learn the end.
+
+Any other value fails the load as a `*DefinitionError`, so a misspelling cannot
+quietly settle on the default. The compiled mode is `Tool.Background`.

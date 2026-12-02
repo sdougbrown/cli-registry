@@ -108,6 +108,12 @@ for the normative contract.
 }
 ```
 
+A tool may also declare `background`: `"never"`, `"allowed"` (the default) or
+`"always"`. It tells a host that can run a call as a job outliving it whether
+to offer the tool that way — `"always"` suits a command that returns as soon as
+it hands work to something else. The library itself starts no job; the
+declaration travels to the host on `Tool.Background`.
+
 ## Running it yourself
 
 `Call` validates, builds the argv and spawns the command in one step. A host
