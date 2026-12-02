@@ -16,6 +16,7 @@
 //	    Lookup(name string) (Tool, bool)
 //
 //	type Tool                           // one compiled tool
+//	type Background                     // declared job relationship: never | allowed | always
 //
 //	type Option                         // per-call options: WithCWD, WithTimeout, WithEnv, WithScopedResolver
 //
@@ -126,6 +127,15 @@
 // *ValidationError. Its Source is "input-rules", Code "inputRule", Path names
 // the failing property (empty for an invocation-wide rule), and Message is the
 // rule's reason.
+//
+// # Background
+//
+// A tool may declare background: "never", "allowed" (the default) or "always",
+// which Tool.Background carries to the host. It says whether a host that can
+// run a call as a job outliving it should offer the tool that way; the library
+// starts no job and a call through it always runs to completion. "always" fits
+// a command that returns as soon as it hands work to something else. An
+// undeclared mode is "allowed", and any other value fails the load.
 //
 // # Process lifecycle (Call's engine)
 //
