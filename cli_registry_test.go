@@ -506,3 +506,35 @@ func TestLoadSourcesDefinitionErrorCarriesSourceName(t *testing.T) {
 		t.Fatalf("error %q does not name the in-memory source", err)
 	}
 }
+
+// Relative cwd.roots require a manifest directory on disk; in-memory and
+// stream sources have none, so relative roots fail at compile time while
+// absolute roots remain allowed.
+func TestLoadSourcesRelativeCwdRootRejected(t *testing.T) {
+	const name = "<stdin>"
+	rel := fmt.Sprintf(`{"version":1,"tools":{"t":{
+		"description":"relative root","command":[%s,"-test.run=TestHelperProcess","--"],
+		"timeout":"5s",
+		"cwd":{"mode":"allow","roots":["."]},
+		"inputSchema":{"type":"object","properties":{},"additionalProperties":false}
+	}}}`, js(helperBin(t)))
+	_, err := LoadSources(Source{Name: name, Data: []byte(rel)})
+	var de *DefinitionError
+	if !errors.As(err, &de) {
+		t.Fatalf("LoadSources(relative cwd root) = %T (%v), want *DefinitionError", err, err)
+	}
+	if de.Source != name || !strings.Contains(err.Error(), "relative path requires a file-backed manifest source") {
+		t.Fatalf("unexpected DefinitionError: %v", err)
+	}
+
+	allowed := t.TempDir()
+	abs := fmt.Sprintf(`{"version":1,"tools":{"t":{
+		"description":"absolute root","command":[%s,"-test.run=TestHelperProcess","--"],
+		"timeout":"5s",
+		"cwd":{"mode":"allow","roots":[%s]},
+		"inputSchema":{"type":"object","properties":{},"additionalProperties":false}
+	}}}`, js(helperBin(t)), js(allowed))
+	if _, err := LoadSources(Source{Name: name, Data: []byte(abs)}); err != nil {
+		t.Fatalf("LoadSources(absolute cwd root) = %v, want nil", err)
+	}
+}

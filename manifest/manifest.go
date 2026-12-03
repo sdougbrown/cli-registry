@@ -152,9 +152,13 @@ type Document struct {
 	Version int
 	// Tools maps tool name to its raw (null-normalized) body.
 	Tools map[string]json.RawMessage
-	// ToolSource records the file path each tool came from, for dedup errors
-	// and later error context.
+	// ToolSource records the file path or source Name each tool came from,
+	// for dedup errors and later error context.
 	ToolSource map[string]string
+	// ToolSourceDir records the manifest file's directory for each
+	// file-backed tool. Tools loaded from in-memory or stream sources have
+	// no entry here because they have no directory on disk.
+	ToolSourceDir map[string]string
 	// Availability is the raw (null-normalized) registry-level availability
 	// block, or nil when the manifest declares none. Compiled against the
 	// tool set at registry build time.
@@ -218,12 +222,13 @@ func decode(name string, format Format, data []byte, dst any) error {
 }
 
 func parse(path string, data []byte) (*Document, error) {
-	return parseSource(path, DetectFormat(path), data)
+	return parseSource(path, filepath.Dir(path), DetectFormat(path), data)
 }
 
 // parseSource decodes one manifest body under name, using format for
-// normalization. name is recorded on the Document and every tool it holds.
-func parseSource(name string, format Format, data []byte) (*Document, error) {
+// normalization. name is recorded on the Document and every tool it holds;
+// dir is recorded in ToolSourceDir when non-empty (file-backed sources).
+func parseSource(name, dir string, format Format, data []byte) (*Document, error) {
 	var env envelope
 	if err := decode(name, format, data, &env); err != nil {
 		return nil, err
@@ -235,14 +240,18 @@ func parseSource(name string, format Format, data []byte) (*Document, error) {
 		env.Tools = map[string]json.RawMessage{}
 	}
 	doc := &Document{
-		Path:         name,
-		Version:      env.Version,
-		Tools:        env.Tools,
-		ToolSource:   map[string]string{},
-		Availability: env.Availability,
+		Path:          name,
+		Version:       env.Version,
+		Tools:         env.Tools,
+		ToolSource:    map[string]string{},
+		ToolSourceDir: map[string]string{},
+		Availability:  env.Availability,
 	}
 	for tool := range env.Tools {
 		doc.ToolSource[tool] = name
+		if dir != "" {
+			doc.ToolSourceDir[tool] = dir
+		}
 	}
 	return doc, nil
 }
@@ -268,9 +277,10 @@ func Load(paths ...string) (*Document, error) {
 func LoadSources(sources ...Source) (*Document, error) {
 	st := mergeState{}
 	merged := &Document{
-		Path:       "merged",
-		Tools:      map[string]json.RawMessage{},
-		ToolSource: map[string]string{},
+		Path:          "merged",
+		Tools:         map[string]json.RawMessage{},
+		ToolSource:    map[string]string{},
+		ToolSourceDir: map[string]string{},
 	}
 	seen := map[string]bool{}
 	for i, src := range sources {
@@ -305,7 +315,7 @@ func LoadSources(sources ...Source) (*Document, error) {
 		if format == FormatAuto {
 			format = DetectFormat(src.Name)
 		}
-		doc, err := parseSource(src.Name, format, data)
+		doc, err := parseSource(src.Name, "", format, data)
 		if err != nil {
 			return nil, err
 		}
@@ -345,6 +355,9 @@ func mergeDoc(merged *Document, doc *Document, st *mergeState) error {
 		}
 		merged.Tools[name] = body
 		merged.ToolSource[name] = doc.ToolSource[name]
+		if dir, ok := doc.ToolSourceDir[name]; ok {
+			merged.ToolSourceDir[name] = dir
+		}
 	}
 	return nil
 }
