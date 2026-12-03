@@ -196,3 +196,52 @@ func TestAuthHandler(t *testing.T) {
 		t.Fatalf("no token got %d, want 401", got)
 	}
 }
+
+func TestSourcesFromPathsStdinSnapshot(t *testing.T) {
+	p := writeRawRegistry(t, `{"version":1,"tools":{}}`)
+	f, err := os.Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := os.Stdin
+	os.Stdin = f
+	t.Cleanup(func() {
+		os.Stdin = old
+		f.Close()
+	})
+
+	sources, err := sourcesFromPaths([]string{"-", p})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sources) != 2 {
+		t.Fatalf("sources = %d, want 2", len(sources))
+	}
+	if sources[0].Name != "<stdin>" || sources[0].Reader != nil || len(sources[0].Data) == 0 {
+		t.Fatalf("stdin source = %+v, want Data snapshotted under <stdin>", sources[0])
+	}
+	if sources[1].Path != p {
+		t.Fatalf("path source = %+v, want %s", sources[1], p)
+	}
+
+	// The daemon reloads sources, so the stdin snapshot must still load after
+	// the stream is gone.
+	st := newStoreSources(sources, nil, nil)
+	for i := 0; i < 2; i++ {
+		if _, err := st.reload(); err != nil {
+			t.Fatalf("reload %d: %v", i+1, err)
+		}
+	}
+
+	if _, err := sourcesFromPaths([]string{"-", "-"}); err == nil {
+		t.Fatal("duplicate '-' stdin path: expected an error")
+	}
+}
+
+func TestStdioTransportRefusesStdinRegistry(t *testing.T) {
+	// stdin is the MCP protocol stream here, so - must be refused instead of
+	// consumed.
+	if rc := run([]string{"-registry", "-"}); rc == 0 {
+		t.Fatal("stdio with -registry -: expected nonzero")
+	}
+}

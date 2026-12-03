@@ -10,6 +10,8 @@
 // rejection, version validation, registry discovery (file | dir | repeated
 // paths, deterministic order), duplicate tool-name detection (within a file
 // and across files), all-or-nothing load semantics, and null normalization.
+// LoadSources accepts on-disk paths and in-memory/stream manifests in one
+// merge pass; Load is its paths-only shorthand.
 // Schema/argv compilation happens in later stages against Document.Tools.
 package manifest
 
@@ -50,6 +52,13 @@ const (
 	FormatTOML
 )
 
+// FormatAuto is the zero value of Format, shared with FormatJSON. A Source
+// that leaves Format unset reads its Data/Reader as the format DetectFormat
+// infers from Name, so an unknown extension reads as JSON. Because it is the
+// same value as FormatJSON, a Data/Reader source whose Name ends in .yaml,
+// .yml, or .toml cannot be forced to JSON; pick a JSON name instead.
+const FormatAuto = FormatJSON
+
 // DetectFormat infers the manifest format from the file extension. Unknown
 // extensions default to JSON so explicitly-passed paths without an extension
 // continue to work.
@@ -70,6 +79,69 @@ var manifestExtensions = map[string]bool{
 	".json": true, ".yaml": true, ".yml": true, ".toml": true,
 }
 
+// Source is one manifest input to LoadSources: either an on-disk path or an
+// in-memory/stream manifest. Exactly one of Path, Data, or Reader must be set.
+type Source struct {
+	// Path names a manifest file or directory on disk, using the same
+	// discovery rules as Load. Mutually exclusive with Data and Reader.
+	Path string
+	// Name labels an in-memory or stream manifest in errors and
+	// Document.ToolSource (for example "command: avenor manifest cli-registry"
+	// or "<stdin>"). Required when Data or Reader is set; ignored for Path.
+	Name string
+	// Data holds raw manifest bytes. Mutually exclusive with Path and Reader.
+	Data []byte
+	// Reader streams raw manifest bytes. Mutually exclusive with Path and Data.
+	Reader io.Reader
+	// Format selects the encoding for Data and Reader. The zero value
+	// (FormatAuto) detects it from Name with DetectFormat, so an unknown
+	// extension reads as JSON; set FormatYAML or FormatTOML to override the
+	// name. Ignored for Path, which always detects from the file extension.
+	Format Format
+}
+
+// label names a source in configuration errors.
+func (s Source) label() string {
+	switch {
+	case s.Path != "":
+		return s.Path
+	case s.Name != "":
+		return s.Name
+	default:
+		return "unnamed"
+	}
+}
+
+// validate rejects a Source that does not name exactly one input. index is
+// zero-based and only shapes the message.
+func (s Source) validate(index int) error {
+	set := 0
+	if s.Path != "" {
+		set++
+	}
+	if s.Data != nil {
+		set++
+	}
+	if s.Reader != nil {
+		set++
+	}
+	if set == 0 {
+		return fmt.Errorf("manifest source #%d: set exactly one of Path, Data or Reader", index+1)
+	}
+	if set > 1 {
+		return fmt.Errorf("manifest source #%d (%s): set only one of Path, Data or Reader", index+1, s.label())
+	}
+	if s.Path == "" {
+		if s.Name == "" {
+			return fmt.Errorf("manifest source #%d: an in-memory or stream source requires Name", index+1)
+		}
+		if s.Format != FormatJSON && s.Format != FormatYAML && s.Format != FormatTOML {
+			return fmt.Errorf("manifest source #%d (%s): unknown format %d", index+1, s.Name, s.Format)
+		}
+	}
+	return nil
+}
+
 // Document is a decoded, null-normalized manifest ready for schema/argv
 // compilation in later stages. Tool bodies are preserved as raw JSON so later
 // stages control their own decoding.
@@ -80,9 +152,13 @@ type Document struct {
 	Version int
 	// Tools maps tool name to its raw (null-normalized) body.
 	Tools map[string]json.RawMessage
-	// ToolSource records the file path each tool came from, for dedup errors
-	// and later error context.
+	// ToolSource records the file path or source Name each tool came from,
+	// for dedup errors and later error context.
 	ToolSource map[string]string
+	// ToolSourceDir records the manifest file's directory for each
+	// file-backed tool. Tools loaded from in-memory or stream sources have
+	// no entry here because they have no directory on disk.
+	ToolSourceDir map[string]string
 	// Availability is the raw (null-normalized) registry-level availability
 	// block, or nil when the manifest declares none. Compiled against the
 	// tool set at registry build time.
@@ -110,7 +186,13 @@ func Parse(path string) (*Document, error) {
 // into dst (any Go struct) with unknown fields rejected. Useful for callers
 // that have already read the bytes or preprocessed them.
 func Decode(path string, data []byte, dst any) error {
-	jsonBytes, err := normalizeToJSON(path, data)
+	return decode(path, DetectFormat(path), data, dst)
+}
+
+// decode is Decode with an explicit format, for sources whose encoding does
+// not come from a file extension. name labels the source in errors.
+func decode(name string, format Format, data []byte, dst any) error {
+	jsonBytes, err := normalizeToJSON(name, format, data)
 	if err != nil {
 		return err
 	}
@@ -118,102 +200,184 @@ func Decode(path string, data []byte, dst any) error {
 	// stripNull: stripping round-trips through a Go map, which would already
 	// have collapsed duplicate keys by the time it ran.
 	if err := detectDuplicateKeys(jsonBytes); err != nil {
-		return fmt.Errorf("normalize %s: %w", path, err)
+		return fmt.Errorf("normalize %s: %w", name, err)
 	}
 	jsonBytes, err = stripNull(jsonBytes)
 	if err != nil {
-		return fmt.Errorf("normalize %s: %w", path, err)
+		return fmt.Errorf("normalize %s: %w", name, err)
 	}
 	dec := json.NewDecoder(bytes.NewReader(jsonBytes))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(dst); err != nil {
-		return fmt.Errorf("decode %s: %w", path, err)
+		return fmt.Errorf("decode %s: %w", name, err)
 	}
 	var extra any
 	if err := dec.Decode(&extra); err != io.EOF {
 		if err == nil {
-			return fmt.Errorf("decode %s: multiple top-level values", path)
+			return fmt.Errorf("decode %s: multiple top-level values", name)
 		}
-		return fmt.Errorf("decode %s: trailing data: %w", path, err)
+		return fmt.Errorf("decode %s: trailing data: %w", name, err)
 	}
 	return nil
 }
 
 func parse(path string, data []byte) (*Document, error) {
+	return parseSource(path, filepath.Dir(path), DetectFormat(path), data)
+}
+
+// parseSource decodes one manifest body under name, using format for
+// normalization. name is recorded on the Document and every tool it holds;
+// dir is recorded in ToolSourceDir when non-empty (file-backed sources).
+func parseSource(name, dir string, format Format, data []byte) (*Document, error) {
 	var env envelope
-	if err := Decode(path, data, &env); err != nil {
+	if err := decode(name, format, data, &env); err != nil {
 		return nil, err
 	}
 	if env.Version != SupportedManifestVersion {
-		return nil, fmt.Errorf("manifest %s: version %d: %w", path, env.Version, ErrUnsupportedVersion)
+		return nil, fmt.Errorf("manifest %s: version %d: %w", name, env.Version, ErrUnsupportedVersion)
 	}
 	if env.Tools == nil {
 		env.Tools = map[string]json.RawMessage{}
 	}
 	doc := &Document{
-		Path:         path,
-		Version:      env.Version,
-		Tools:        env.Tools,
-		ToolSource:   map[string]string{},
-		Availability: env.Availability,
+		Path:          name,
+		Version:       env.Version,
+		Tools:         env.Tools,
+		ToolSource:    map[string]string{},
+		ToolSourceDir: map[string]string{},
+		Availability:  env.Availability,
 	}
-	for name := range env.Tools {
-		doc.ToolSource[name] = path
+	for tool := range env.Tools {
+		doc.ToolSource[tool] = name
+		if dir != "" {
+			doc.ToolSourceDir[tool] = dir
+		}
 	}
 	return doc, nil
 }
 
 // Load reads every manifest reachable from paths and merges them into one
 // Document. A path may be a file, a directory (all manifests within, in
-// deterministic order), or repeated paths. Duplicate tool names — within a
-// file or across files — fail the load. Load is all-or-nothing: any error
-// discards the whole result.
+// deterministic order), or repeated paths; each becomes a Path Source for
+// LoadSources.
 func Load(paths ...string) (*Document, error) {
-	files, err := Discover(paths...)
-	if err != nil {
-		return nil, err
+	sources := make([]Source, len(paths))
+	for i, p := range paths {
+		sources[i] = Source{Path: p}
 	}
+	return LoadSources(sources...)
+}
+
+// LoadSources reads and merges the given sources into one Document. Path
+// sources expand exactly like Load; Data and Reader sources join the same
+// merge pass, so duplicate tool names, duplicate availability blocks, and
+// version conflicts fail identically across disk and in-memory input. Errors
+// and Document.ToolSource name the source's Path or Name, so a caller gets
+// attribution without rewriting paths. LoadSources is all-or-nothing.
+func LoadSources(sources ...Source) (*Document, error) {
+	st := mergeState{}
 	merged := &Document{
-		Path:       "merged",
-		Tools:      map[string]json.RawMessage{},
-		ToolSource: map[string]string{},
+		Path:          "merged",
+		Tools:         map[string]json.RawMessage{},
+		ToolSource:    map[string]string{},
+		ToolSourceDir: map[string]string{},
 	}
-	var sawVersion int
-	var sawAvailabilityFrom string
-	for _, f := range files {
-		doc, err := Parse(f)
+	seen := map[string]bool{}
+	for i, src := range sources {
+		if err := src.validate(i); err != nil {
+			return nil, err
+		}
+		if src.Path != "" {
+			files, err := discover(seen, src.Path)
+			if err != nil {
+				return nil, err
+			}
+			for _, f := range files {
+				doc, err := Parse(f)
+				if err != nil {
+					return nil, err
+				}
+				if err := mergeDoc(merged, doc, &st); err != nil {
+					return nil, err
+				}
+			}
+			continue
+		}
+		data := src.Data
+		if src.Reader != nil {
+			b, err := io.ReadAll(src.Reader)
+			if err != nil {
+				return nil, fmt.Errorf("manifest %s: read: %w", src.Name, err)
+			}
+			data = b
+		}
+		format := src.Format
+		if format == FormatAuto {
+			format = DetectFormat(src.Name)
+		}
+		doc, err := parseSource(src.Name, "", format, data)
 		if err != nil {
 			return nil, err
 		}
-		if sawVersion == 0 {
-			sawVersion = doc.Version
-		} else if doc.Version != sawVersion {
-			return nil, fmt.Errorf("manifest %s: version %d conflicts with %d: %w", f, doc.Version, sawVersion, ErrUnsupportedVersion)
-		}
-		merged.Version = sawVersion
-		if doc.Availability != nil {
-			if merged.Availability != nil {
-				return nil, fmt.Errorf("manifest %s: availability already declared in %s: %w", f, sawAvailabilityFrom, ErrDuplicateAvailability)
-			}
-			merged.Availability = doc.Availability
-			sawAvailabilityFrom = f
-		}
-		for name, body := range doc.Tools {
-			if _, dup := merged.Tools[name]; dup {
-				return nil, fmt.Errorf("tool %q defined in both %s and %s: %w", name, merged.ToolSource[name], f, ErrDuplicateTool)
-			}
-			merged.Tools[name] = body
-			merged.ToolSource[name] = f
+		if err := mergeDoc(merged, doc, &st); err != nil {
+			return nil, err
 		}
 	}
 	return merged, nil
+}
+
+// mergeState carries the cross-source invariants through one merge pass.
+type mergeState struct {
+	version          int
+	availabilityFrom string
+}
+
+// mergeDoc folds one parsed document into merged, reporting duplicate tools,
+// duplicate availability blocks, and version conflicts against the sources
+// seen so far. Messages name doc.Path, which is the file path or Source.Name.
+func mergeDoc(merged *Document, doc *Document, st *mergeState) error {
+	if st.version == 0 {
+		st.version = doc.Version
+	} else if doc.Version != st.version {
+		return fmt.Errorf("manifest %s: version %d conflicts with %d: %w", doc.Path, doc.Version, st.version, ErrUnsupportedVersion)
+	}
+	merged.Version = st.version
+	if doc.Availability != nil {
+		if merged.Availability != nil {
+			return fmt.Errorf("manifest %s: availability already declared in %s: %w", doc.Path, st.availabilityFrom, ErrDuplicateAvailability)
+		}
+		merged.Availability = doc.Availability
+		st.availabilityFrom = doc.Path
+	}
+	for name, body := range doc.Tools {
+		if _, dup := merged.Tools[name]; dup {
+			return fmt.Errorf("tool %q defined in both %s and %s: %w", name, merged.ToolSource[name], doc.ToolSource[name], ErrDuplicateTool)
+		}
+		merged.Tools[name] = body
+		merged.ToolSource[name] = doc.ToolSource[name]
+		if dir, ok := doc.ToolSourceDir[name]; ok {
+			merged.ToolSourceDir[name] = dir
+		}
+	}
+	return nil
 }
 
 // Discover returns the deterministic, sorted, de-duplicated list of manifest
 // files across the given paths. Directory paths are scanned for recognized
 // manifest extensions (.json/.yaml/.yml/.toml).
 func Discover(paths ...string) ([]string, error) {
-	seen := map[string]bool{}
+	files, err := discover(map[string]bool{}, paths...)
+	if err != nil {
+		return nil, err
+	}
+	sort.Strings(files)
+	return files, nil
+}
+
+// discover expands paths like Discover without the final sort. seen is
+// shared across calls so a file reachable from more than one Path source is
+// loaded once, at its first position.
+func discover(seen map[string]bool, paths ...string) ([]string, error) {
 	var files []string
 	var add func(f string) error
 	add = func(f string) error {
@@ -355,14 +519,14 @@ func detectDuplicateKeys(b []byte) error {
 }
 
 // normalizeToJSON converts non-JSON manifest data into a JSON byte slice
-// suitable for the strict json.Decoder path. JSON data is returned as-is so
-// error offsets stay accurate.
-func normalizeToJSON(path string, data []byte) ([]byte, error) {
-	switch DetectFormat(path) {
+// suitable for the strict json.Decoder path, using format when it names one.
+// JSON data is returned as-is so error offsets stay accurate.
+func normalizeToJSON(name string, format Format, data []byte) ([]byte, error) {
+	switch format {
 	case FormatYAML:
-		return yamlToJSON(path, data)
+		return yamlToJSON(name, data)
 	case FormatTOML:
-		return tomlToJSON(path, data)
+		return tomlToJSON(name, data)
 	default:
 		return data, nil
 	}

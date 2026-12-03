@@ -174,6 +174,148 @@ func TestDecodeYAMLUnknownField(t *testing.T) {
 	}
 }
 
+func TestLoadSourcesDataAndReader(t *testing.T) {
+	doc, err := LoadSources(
+		Source{Name: "command: avenor manifest cli-registry", Data: []byte(`{"version":1,"tools":{"a":{"command":["x"]}}}`)},
+		Source{Name: "<stdin>", Reader: strings.NewReader(`{"version":1,"tools":{"b":{"command":["y"]}}}`)},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if doc.Version != 1 {
+		t.Fatalf("version = %d, want 1", doc.Version)
+	}
+	for tool, want := range map[string]string{
+		"a": "command: avenor manifest cli-registry",
+		"b": "<stdin>",
+	} {
+		if _, ok := doc.Tools[tool]; !ok {
+			t.Fatalf("tool %s missing: %v", tool, keys(doc.Tools))
+		}
+		if got := doc.ToolSource[tool]; got != want {
+			t.Fatalf("ToolSource[%s] = %q, want %q", tool, got, want)
+		}
+	}
+}
+
+func TestLoadSourcesMixedPathAndData(t *testing.T) {
+	dir := t.TempDir()
+	p := write(t, dir, "r.json", `{"version":1,"tools":{"disk":{}}}`)
+	doc, err := LoadSources(
+		Source{Path: p},
+		Source{Name: "inline", Data: []byte(`{"version":1,"tools":{"mem":{}}}`)},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(doc.Tools) != 2 {
+		t.Fatalf("tools = %v, want disk and mem", keys(doc.Tools))
+	}
+	if got := doc.ToolSource["disk"]; got != p {
+		t.Fatalf("ToolSource[disk] = %q, want %q", got, p)
+	}
+	if got := doc.ToolSource["mem"]; got != "inline" {
+		t.Fatalf("ToolSource[mem] = %q, want inline", got)
+	}
+}
+
+func TestLoadSourcesDuplicateAcrossDiskAndMemory(t *testing.T) {
+	dir := t.TempDir()
+	p := write(t, dir, "r.json", `{"version":1,"tools":{"a":{}}}`)
+	_, err := LoadSources(
+		Source{Path: p},
+		Source{Name: "command: avenor manifest cli-registry", Data: []byte(`{"version":1,"tools":{"a":{}}}`)},
+	)
+	if !errors.Is(err, ErrDuplicateTool) {
+		t.Fatalf("want ErrDuplicateTool, got %v", err)
+	}
+	if !strings.Contains(err.Error(), "command: avenor manifest cli-registry") {
+		t.Fatalf("error %q does not attribute the in-memory source", err)
+	}
+}
+
+func TestLoadSourcesDuplicateAvailability(t *testing.T) {
+	_, err := LoadSources(
+		Source{Name: "first", Data: []byte(`{"version":1,"tools":{},"availability":{"rules":[]}}`)},
+		Source{Name: "second", Data: []byte(`{"version":1,"tools":{},"availability":{"rules":[]}}`)},
+	)
+	if !errors.Is(err, ErrDuplicateAvailability) {
+		t.Fatalf("want ErrDuplicateAvailability, got %v", err)
+	}
+	for _, name := range []string{"first", "second"} {
+		if !strings.Contains(err.Error(), name) {
+			t.Fatalf("error %q does not name %q", err, name)
+		}
+	}
+}
+
+func TestLoadSourcesFormats(t *testing.T) {
+	yamlData := []byte("version: 1\ntools:\n  y:\n    command: [x]\n")
+	tomlData := []byte("version = 1\n[tools.t]\ncommand = [\"x\"]\n")
+	cases := []struct {
+		name string
+		src  Source
+		tool string
+	}{
+		{"explicit yaml", Source{Name: "inline", Data: yamlData, Format: FormatYAML}, "y"},
+		{"detected yaml", Source{Name: "inline.yaml", Data: yamlData}, "y"},
+		{"explicit toml", Source{Name: "inline", Data: tomlData, Format: FormatTOML}, "t"},
+		{"detected toml", Source{Name: "inline.toml", Data: tomlData}, "t"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			doc, err := LoadSources(tc.src)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, ok := doc.Tools[tc.tool]; !ok {
+				t.Fatalf("tool %s missing: %v", tc.tool, keys(doc.Tools))
+			}
+		})
+	}
+}
+
+func TestLoadSourcesRejectsInvalidSource(t *testing.T) {
+	valid := []byte(`{"version":1,"tools":{}}`)
+	cases := []struct {
+		name string
+		src  Source
+		want string
+	}{
+		{"empty", Source{}, "exactly one"},
+		{"path and data", Source{Path: "x", Data: valid}, "only one"},
+		{"data and reader", Source{Name: "x", Data: valid, Reader: strings.NewReader("")}, "only one"},
+		{"missing name", Source{Data: valid}, "requires Name"},
+		{"unknown format", Source{Name: "x", Data: valid, Format: Format(99)}, "unknown format"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := LoadSources(tc.src)
+			if err == nil {
+				t.Fatal("expected an error")
+			}
+			if !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("error %q does not contain %q", err, tc.want)
+			}
+		})
+	}
+}
+
+type failingReader struct{ err error }
+
+func (r failingReader) Read([]byte) (int, error) { return 0, r.err }
+
+func TestLoadSourcesReaderError(t *testing.T) {
+	boom := errors.New("boom")
+	_, err := LoadSources(Source{Name: "<stdin>", Reader: failingReader{err: boom}})
+	if !errors.Is(err, boom) {
+		t.Fatalf("want the reader error, got %v", err)
+	}
+	if !strings.Contains(err.Error(), "<stdin>") {
+		t.Fatalf("error %q does not attribute the reader source", err)
+	}
+}
+
 func keys[V any](m map[string]V) []string {
 	var out []string
 	for k := range m {

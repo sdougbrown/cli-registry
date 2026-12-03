@@ -90,8 +90,13 @@ whole load.
 
 Each binary receives registry path(s) via flag or `CLI_REGISTRY` env. A path is a
 file, a directory (all manifests within, deterministic sort), or repeated paths.
-Duplicate tool names → load error. Load is **all-or-nothing**: any failure rejects
-the whole registry.
+A path of `-` reads one manifest from stdin and may appear only once (the MCP
+server accepts it only on its http transport, since stdio carries the
+protocol). An in-process loader may also pass an in-memory or stream manifest
+(`cliregistry.Source` with `Data` or `Reader`): it joins the same merge pass, so
+duplicate and version rules apply identically, and its `Name` replaces the file
+path in errors. Duplicate tool names → load error. Load is **all-or-nothing**:
+any failure rejects the whole registry.
 
 ## Availability
 

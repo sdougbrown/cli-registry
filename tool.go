@@ -276,12 +276,21 @@ func (r *Registry) compileTool(doc *manifest.Document, name string) error {
 
 	// cwd scope
 	if def.Cwd != nil {
-		t.cwd = &cwdScope{mode: def.Cwd.Mode, base: filepath.Dir(doc.ToolSource[name])}
+		base, hasDir := doc.ToolSourceDir[name]
+		if !hasDir && doc.ToolSourceDir == nil {
+			if src := doc.ToolSource[name]; src != "" {
+				base, hasDir = filepath.Dir(src), true
+			}
+		}
+		t.cwd = &cwdScope{mode: def.Cwd.Mode, base: base}
 		switch def.Cwd.Mode {
 		case "allow":
 			for _, root := range def.Cwd.Roots {
 				abs := root
 				if !filepath.IsAbs(abs) {
+					if !hasDir {
+						return fmt.Errorf("cwd root %q: relative path requires a file-backed manifest source", root)
+					}
 					abs = filepath.Join(t.cwd.base, root)
 				}
 				abs, err := filepath.Abs(abs)

@@ -5,8 +5,8 @@
 //
 // Registry paths come from repeatable -registry flags, the CLI_REGISTRY
 // environment variable (colon-separated), or trailing positional arguments
-// (validate only). run requires the tool name as its first positional and
-// optional JSON args as the second.
+// (validate only). A path of "-" reads one manifest from stdin. run requires
+// the tool name as its first positional and optional JSON args as the second.
 package main
 
 import (
@@ -58,7 +58,7 @@ func (s *stringList) Set(v string) error {
 // each subcommand (validate treats them as paths; run treats them as tool/args).
 func parseReg(flagset *flag.FlagSet, positional []string) ([]string, []string, error) {
 	var regs stringList
-	flagset.Var(&regs, "registry", "registry file or dir (repeatable)")
+	flagset.Var(&regs, "registry", "registry file or dir, or - for stdin (repeatable)")
 	if err := flagset.Parse(positional); err != nil {
 		return nil, nil, err
 	}
@@ -68,6 +68,26 @@ func parseReg(flagset *flag.FlagSet, positional []string) ([]string, []string, e
 		paths = append(paths, strings.Split(env, ":")...)
 	}
 	return paths, flagset.Args(), nil
+}
+
+// sourcesFromPaths maps manifest paths to loader sources. A path of "-"
+// reads one manifest from stdin, so it may appear only once: the stream is
+// consumed by the first use.
+func sourcesFromPaths(paths []string) ([]cliregistry.Source, error) {
+	sources := make([]cliregistry.Source, 0, len(paths))
+	stdin := false
+	for _, p := range paths {
+		if p != "-" {
+			sources = append(sources, cliregistry.Source{Path: p})
+			continue
+		}
+		if stdin {
+			return nil, errors.New("registry path - (stdin) may appear only once")
+		}
+		stdin = true
+		sources = append(sources, cliregistry.Source{Name: "<stdin>", Reader: os.Stdin})
+	}
+	return sources, nil
 }
 
 func cmdValidate(args []string) int {
@@ -83,7 +103,12 @@ func cmdValidate(args []string) int {
 		fmt.Fprintln(os.Stderr, "cli-registry validate: no registry paths (use -registry, CLI_REGISTRY, or positional paths)")
 		return 1
 	}
-	_, err = cliregistry.Load(paths...)
+	sources, err := sourcesFromPaths(paths)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "cli-registry validate:", err)
+		return 1
+	}
+	_, err = cliregistry.LoadSources(sources...)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "invalid registry: %v\n", err)
 		return 1
@@ -112,7 +137,12 @@ func cmdRun(args []string) int {
 		fmt.Fprintln(os.Stderr, "cli-registry run: no registry paths")
 		return 1
 	}
-	reg, err := cliregistry.Load(paths...)
+	sources, err := sourcesFromPaths(paths)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "cli-registry run:", err)
+		return 1
+	}
+	reg, err := cliregistry.LoadSources(sources...)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "cli-registry run: load: %v\n", err)
 		return 1
@@ -170,5 +200,6 @@ Usage:
   cli-registry run [-registry FILE]... TOOL [ARGS_JSON]
   cli-registry version
 
-Registry paths come from -registry flags, the CLI_REGISTRY env var, or paths.`)
+Registry paths come from -registry flags, the CLI_REGISTRY env var, or paths.
+A path of - reads one manifest from stdin (at most once per invocation).`)
 }
