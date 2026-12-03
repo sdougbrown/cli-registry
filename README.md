@@ -81,6 +81,19 @@ JSON, YAML, or TOML (by extension), normalized to a JSON intermediate at ingest.
 See [`specs/manifest.md`](specs/manifest.md) and [`specs/argv.md`](specs/argv.md)
 for the normative contract.
 
+A manifest can also come from memory or stdin. In Go, `LoadSources` takes a
+`cliregistry.Source`: an on-disk `Path`, or `Data`/`Reader` bytes labelled by
+`Name` (which attributes errors and `DefinitionError.Source`). Sources merge in
+one pass, so duplicate tool names fail the same way across disk and memory. The
+bundled commands accept `-` wherever a registry path is expected and read one
+manifest from stdin (`-` may appear once; the MCP server only on its `http`
+transport, since `stdio` owns stdin):
+
+```sh
+avenor manifest cli-registry | cli-registry validate -
+cli-registry run -registry - say '{"message":"hi"}' < manifest.json
+```
+
 ```jsonc
 {
   "version": 1,

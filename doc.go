@@ -12,8 +12,11 @@
 //
 //	type Registry                       // complete, immutable, thread-safe compiled registry
 //	    Load(paths ...string) (*Registry, error)  // file | dir | repeated; sorted; all-or-nothing
+//	    LoadSources(sources ...Source) (*Registry, error) // same compile, mixed disk/in-memory
 //	    Tools() []Tool
 //	    Lookup(name string) (Tool, bool)
+//
+//	type Source = manifest.Source      // Path, or Data/Reader labelled by Name
 //
 //	type Tool                           // one compiled tool
 //	type Background                     // declared job relationship: never | allowed | always
@@ -30,6 +33,15 @@
 //	    Decoded        any        // per output.mode (raw | json | json-pointer)
 //	    Duration       time.Duration
 //	}
+//
+// A manifest normally comes from disk, but LoadSources also accepts an
+// in-memory or stream manifest: a Source with Data or Reader and a Name that
+// labels it in errors and in DefinitionError.Source. Exactly one of Path,
+// Data, or Reader is set per Source. All sources merge in one pass, so a
+// duplicate tool name or availability block fails identically across disk and
+// memory input. Both bundled commands accept "-" where a registry path is
+// expected and read one manifest from stdin; the MCP server does so only on
+// its http transport, because its stdio transport owns stdin.
 //
 // # Planning and finishing a call yourself
 //

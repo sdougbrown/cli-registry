@@ -1,6 +1,7 @@
 package main
 
 import (
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -87,5 +88,53 @@ func TestCLIRegistryEnvFallback(t *testing.T) {
 	t.Setenv("CLI_REGISTRY", good)
 	if rc := run([]string{"validate"}); rc != 0 {
 		t.Fatalf("validate via env: rc=%d", rc)
+	}
+}
+
+func withStdin(t *testing.T, content string) {
+	t.Helper()
+	f, err := os.CreateTemp(t.TempDir(), "stdin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString(content); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		t.Fatal(err)
+	}
+	old := os.Stdin
+	os.Stdin = f
+	t.Cleanup(func() {
+		os.Stdin = old
+		f.Close()
+	})
+}
+
+func TestCmdValidateStdin(t *testing.T) {
+	b, err := os.ReadFile(goodRegistry(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	withStdin(t, string(b))
+	if rc := run([]string{"validate", "-"}); rc != 0 {
+		t.Fatalf("validate stdin: rc=%d", rc)
+	}
+}
+
+func TestCmdRunStdin(t *testing.T) {
+	b, err := os.ReadFile(goodRegistry(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	withStdin(t, string(b))
+	if rc := run([]string{"run", "-registry", "-", "say", `{"message":"hi"}`}); rc != 0 {
+		t.Fatalf("run from stdin: rc=%d", rc)
+	}
+}
+
+func TestCmdStdinTwiceRefused(t *testing.T) {
+	if rc := run([]string{"validate", "-", "-"}); rc == 0 {
+		t.Fatal("duplicate '-' stdin path: expected nonzero")
 	}
 }

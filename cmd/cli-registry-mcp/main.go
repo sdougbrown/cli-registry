@@ -26,6 +26,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"maps"
 	"net/http"
 	"os"
@@ -50,7 +51,7 @@ func run(args []string) int {
 	fs.StringVar(&transport, "transport", "stdio", "stdio or http")
 	fs.StringVar(&addr, "addr", "127.0.0.1:9100", "listen address (http transport)")
 	fs.StringVar(&token, "token", "", "bearer token for http (or CLI_REGISTRY_TOKEN)")
-	fs.Var(&regs, "registry", "registry file or dir (repeatable)")
+	fs.Var(&regs, "registry", "registry file or dir, or - for stdin (repeatable)")
 	fs.Var(&availabilityFlags, "availability", "availability condition input name=value (repeatable)")
 	if err := fs.Parse(args); err != nil {
 		return 1
@@ -63,13 +64,29 @@ func run(args []string) int {
 		fmt.Fprintln(os.Stderr, "cli-registry-mcp: no registry paths (use -registry or CLI_REGISTRY)")
 		return 1
 	}
+	// On stdio, stdin is the MCP protocol stream, so a manifest cannot also be
+	// read from it. Refuse rather than block waiting for protocol input to end.
+	if transport == "stdio" {
+		for _, p := range paths {
+			if p == "-" {
+				fmt.Fprintln(os.Stderr, "cli-registry-mcp: - reads a manifest from stdin, but stdin carries the MCP protocol on the stdio transport; use -transport http")
+				return 1
+			}
+		}
+	}
 	if token == "" {
 		token = os.Getenv("CLI_REGISTRY_TOKEN")
 	}
 
+	sources, err := sourcesFromPaths(paths)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "cli-registry-mcp:", err)
+		return 1
+	}
+
 	// The declared condition types live in the manifests, so they load once
 	// before the flags can be typed.
-	loaded, err := cliregistry.Load(paths...)
+	loaded, err := cliregistry.LoadSources(sources...)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "cli-registry-mcp: load:", err)
 		return 1
@@ -80,7 +97,7 @@ func run(args []string) int {
 		return 1
 	}
 
-	store := newStore(paths, inputs, loaded.AvailabilityInputs())
+	store := newStoreSources(sources, inputs, loaded.AvailabilityInputs())
 	if _, err := store.adopt(loaded); err != nil {
 		fmt.Fprintln(os.Stderr, "cli-registry-mcp:", err)
 		return 1
@@ -115,6 +132,32 @@ func (s *stringList) String() string { return strings.Join(*s, ",") }
 func (s *stringList) Set(v string) error {
 	*s = append(*s, v)
 	return nil
+}
+
+// sourcesFromPaths maps manifest paths to loader sources. A path of "-" reads
+// one manifest from stdin and may appear only once. The bytes are read here,
+// not streamed into the loader, because the daemon reloads the registry and a
+// consumed stream cannot be read twice; stdin is a one-time snapshot while the
+// other sources keep reloading.
+func sourcesFromPaths(paths []string) ([]cliregistry.Source, error) {
+	sources := make([]cliregistry.Source, 0, len(paths))
+	stdin := false
+	for _, p := range paths {
+		if p != "-" {
+			sources = append(sources, cliregistry.Source{Path: p})
+			continue
+		}
+		if stdin {
+			return nil, errors.New("registry path - (stdin) may appear only once")
+		}
+		stdin = true
+		data, err := io.ReadAll(os.Stdin)
+		if err != nil {
+			return nil, fmt.Errorf("read <stdin>: %w", err)
+		}
+		sources = append(sources, cliregistry.Source{Name: "<stdin>", Data: data})
+	}
+	return sources, nil
 }
 
 // parseAvailability types the -availability flags by the condition types the
@@ -218,9 +261,9 @@ func declaredConditions(declared map[string]string) string {
 // store holds the current immutable registry and rebinds the MCP tool set when
 // the underlying manifests change.
 type store struct {
-	mu     sync.Mutex
-	paths  []string
-	inputs map[string]any
+	mu      sync.Mutex
+	sources []cliregistry.Source
+	inputs  map[string]any
 	// declared is the condition set the inputs were typed against. A reload
 	// that declares a different one cannot be honoured without new flags.
 	declared     map[string]string
@@ -236,7 +279,15 @@ type store struct {
 }
 
 func newStore(paths []string, inputs map[string]any, declared map[string]string) *store {
-	return &store{paths: paths, inputs: inputs, declared: declared}
+	sources := make([]cliregistry.Source, len(paths))
+	for i, p := range paths {
+		sources[i] = cliregistry.Source{Path: p}
+	}
+	return newStoreSources(sources, inputs, declared)
+}
+
+func newStoreSources(sources []cliregistry.Source, inputs map[string]any, declared map[string]string) *store {
+	return &store{sources: sources, inputs: inputs, declared: declared}
 }
 
 func (s *store) current() (*cliregistry.Registry, map[string]cliregistry.ToolAvailability) {
@@ -247,7 +298,7 @@ func (s *store) current() (*cliregistry.Registry, map[string]cliregistry.ToolAva
 
 // reload loads the manifests and adopts them.
 func (s *store) reload() (bool, error) {
-	reg, err := cliregistry.Load(s.paths...)
+	reg, err := cliregistry.LoadSources(s.sources...)
 	if err != nil {
 		return false, err
 	}
