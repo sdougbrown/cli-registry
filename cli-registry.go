@@ -19,6 +19,24 @@ import (
 // type (doc.go contract).
 type StructuralIssue = schema.StructuralIssue
 
+// Source is re-exported from the manifest package as the public loader input
+// type: an on-disk Path, or an in-memory/stream manifest carried in Data or
+// Reader and labelled by Name.
+type Source = manifest.Source
+
+// Format is re-exported from the manifest package so callers can name a
+// Source's encoding without importing manifest directly.
+type Format = manifest.Format
+
+// Manifest encodings accepted by a Source. FormatAuto is the zero value and
+// detects the format from Source.Name.
+const (
+	FormatAuto = manifest.FormatAuto
+	FormatJSON = manifest.FormatJSON
+	FormatYAML = manifest.FormatYAML
+	FormatTOML = manifest.FormatTOML
+)
+
 // LoadError indicates the registry could not be loaded (discovery, decode,
 // version, or duplicate-tool problems in the manifests).
 type LoadError struct {
@@ -135,12 +153,31 @@ type Registry struct {
 
 // Load reads every manifest reachable from paths and compiles the registry.
 // Every tool must compile; a single bad tool fails the whole load
-// (all-or-nothing).
+// (all-or-nothing). Load is shorthand for LoadSources with one Path source
+// per path.
 func Load(paths ...string) (*Registry, error) {
-	doc, err := manifest.Load(paths...)
+	sources := make([]Source, len(paths))
+	for i, p := range paths {
+		sources[i] = Source{Path: p}
+	}
+	return LoadSources(sources...)
+}
+
+// LoadSources reads every manifest reachable from sources and compiles the
+// registry, exactly as Load does for paths. A Source may name an on-disk path
+// or carry an in-memory/stream manifest, so a caller can merge a manifest it
+// produced (with Source.Name as the attribution) with manifests on disk. The
+// same merge, duplicate, and version rules apply across both kinds. Every tool
+// must compile; a single bad tool fails the whole load.
+func LoadSources(sources ...Source) (*Registry, error) {
+	doc, err := manifest.LoadSources(sources...)
 	if err != nil {
 		return nil, &LoadError{Err: err}
 	}
+	return compileDocument(doc)
+}
+
+func compileDocument(doc *manifest.Document) (*Registry, error) {
 	r := &Registry{tools: map[string]*tool{}}
 	for name := range doc.Tools {
 		if err := r.compileTool(doc, name); err != nil {

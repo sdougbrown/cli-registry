@@ -431,3 +431,78 @@ func TestCWDRestricted(t *testing.T) {
 		t.Fatalf("expected cwd containment error, got %v", err)
 	}
 }
+
+// inMemoryTool builds a Source carrying one compilable tool body.
+func inMemoryTool(t *testing.T, name, toolName string) Source {
+	t.Helper()
+	return Source{Name: name, Data: []byte(fmt.Sprintf(`{"version":1,"tools":{%q:{
+		"description":"in-memory tool","command":[%s,"-test.run=TestHelperProcess","--"],
+		"timeout":"5s",
+		"inputSchema":{"type":"object","properties":{},"additionalProperties":false}
+	}}}`, toolName, js(helperBin(t))))}
+}
+
+func TestLoadSourcesCompilesInMemory(t *testing.T) {
+	const name = "command: avenor manifest cli-registry"
+	r, err := LoadSources(inMemoryTool(t, name, "mem"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := r.Lookup("mem"); !ok {
+		t.Fatalf("tool mem missing: %v", r.Tools())
+	}
+}
+
+func TestLoadSourcesMergesDiskAndMemory(t *testing.T) {
+	diskManifest := fmt.Sprintf(`{"version":1,"tools":{"disk":{
+		"description":"on disk","command":[%s,"-test.run=TestHelperProcess","--"],
+		"timeout":"5s",
+		"inputSchema":{"type":"object","properties":{},"additionalProperties":false}
+	}}}`, js(helperBin(t)))
+	p := filepath.Join(t.TempDir(), "tools.json")
+	if err := os.WriteFile(p, []byte(diskManifest), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r, err := LoadSources(Source{Path: p}, inMemoryTool(t, "inline", "mem"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"disk", "mem"} {
+		if _, ok := r.Lookup(name); !ok {
+			t.Fatalf("tool %s missing from the merged registry", name)
+		}
+	}
+}
+
+func TestLoadSourcesYAML(t *testing.T) {
+	doc := fmt.Sprintf("version: 1\ntools:\n  mem:\n    description: yaml tool\n    command: [%s, '-test.run=TestHelperProcess', '--']\n    timeout: 5s\n    inputSchema: {type: object, properties: {}, additionalProperties: false}\n", helperBin(t))
+	r, err := LoadSources(Source{Name: "inline.yaml", Data: []byte(doc)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := r.Lookup("mem"); !ok {
+		t.Fatal("tool mem missing from the YAML in-memory source")
+	}
+}
+
+// A tool body that fails compilation must name the in-memory source, since
+// there is no file path to blame.
+func TestLoadSourcesDefinitionErrorCarriesSourceName(t *testing.T) {
+	const name = "command: avenor manifest cli-registry"
+	m := fmt.Sprintf(`{"version":1,"tools":{"bad":{
+		"description":"free-form root","command":[%s,"-test.run=TestHelperProcess","--"],
+		"timeout":"5s",
+		"inputSchema":{"type":"object","properties":{},"additionalProperties":true}
+	}}}`, js(helperBin(t)))
+	_, err := LoadSources(Source{Name: name, Data: []byte(m)})
+	var de *DefinitionError
+	if !errors.As(err, &de) {
+		t.Fatalf("LoadSources = %T (%v), want *DefinitionError", err, err)
+	}
+	if de.Source != name {
+		t.Fatalf("DefinitionError.Source = %q, want %q", de.Source, name)
+	}
+	if !strings.Contains(err.Error(), name) {
+		t.Fatalf("error %q does not name the in-memory source", err)
+	}
+}
