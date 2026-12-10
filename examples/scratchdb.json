@@ -1,0 +1,77 @@
+{
+  "version": 1,
+  "tools": {
+    "scratch_query": {
+      "description": "Read your scratch SQLite database: a private store for task status, notes, and any working state you choose to keep in tables. Runs read-only and prints each statement's rows as a JSON array. If you are unsure what tables exist, run SELECT sql FROM sqlite_master. A database you have not written to yet returns [].",
+      "command": [
+        "sh",
+        "-c",
+        "db=\"${SCRATCH_DB:-${XDG_STATE_HOME:-$HOME/.local/state}/poo/scratch/$SCRATCH_SESSION_ID.db}\"; dir=$(dirname -- \"$db\"); [ -d \"$dir\" ] || { echo \"scratch: $dir does not exist, so the scratch database is not set up for this session. Stop using the scratch tools and tell the user.\" >&2; exit 1; }; sql=$(cat) || exit; case \"$sql\" in .*) echo \"scratch: dot-commands are not allowed; send SQL only.\" >&2; exit 1;; esac; [ -e \"$db\" ] || { echo '[]'; exit 0; }; out=$(sqlite3 -safe -bail -readonly -json -cmd '.timeout 5000' -- \"$db\" \"$sql\") || exit; printf '%s\\n' \"${out:-[]}\""
+      ],
+      "env": {
+        "SCRATCH_DB": "env?:POO_SCRATCH_DB",
+        "SCRATCH_SESSION_ID": "session:id",
+        "XDG_STATE_HOME": "env?:XDG_STATE_HOME"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sql": {
+            "type": "string",
+            "description": "One or more SQLite statements that only read. Dot-commands, ATTACH, and writes are rejected."
+          }
+        },
+        "required": [
+          "sql"
+        ],
+        "additionalProperties": false
+      },
+      "bindings": [
+        {
+          "property": "sql",
+          "style": "stdin"
+        }
+      ],
+      "background": "never",
+      "output": {
+        "mode": "raw"
+      }
+    },
+    "scratch_exec": {
+      "description": "Write to your scratch SQLite database: CREATE TABLE, INSERT, UPDATE, DELETE. The database file is created on first write. Execution stops at the first failing statement; wrap related writes in BEGIN and COMMIT to apply them together. A RETURNING clause prints the affected rows as JSON. Read with scratch_query.",
+      "command": [
+        "sh",
+        "-c",
+        "db=\"${SCRATCH_DB:-${XDG_STATE_HOME:-$HOME/.local/state}/poo/scratch/$SCRATCH_SESSION_ID.db}\"; dir=$(dirname -- \"$db\"); [ -d \"$dir\" ] || { echo \"scratch: $dir does not exist, so the scratch database is not set up for this session. Stop using the scratch tools and tell the user.\" >&2; exit 1; }; sql=$(cat) || exit; case \"$sql\" in .*) echo \"scratch: dot-commands are not allowed; send SQL only.\" >&2; exit 1;; esac; exec sqlite3 -safe -bail -json -cmd '.timeout 5000' -- \"$db\" \"$sql\""
+      ],
+      "env": {
+        "SCRATCH_DB": "env?:POO_SCRATCH_DB",
+        "SCRATCH_SESSION_ID": "session:id",
+        "XDG_STATE_HOME": "env?:XDG_STATE_HOME"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sql": {
+            "type": "string",
+            "description": "One or more SQLite statements. Dot-commands and ATTACH are rejected."
+          }
+        },
+        "required": [
+          "sql"
+        ],
+        "additionalProperties": false
+      },
+      "bindings": [
+        {
+          "property": "sql",
+          "style": "stdin"
+        }
+      ],
+      "background": "never",
+      "output": {
+        "mode": "raw"
+      }
+    }
+  }
+}

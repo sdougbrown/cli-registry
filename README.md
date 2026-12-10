@@ -31,6 +31,14 @@ cli-registry run -registry examples/example.json say '{"message":"hello"}'
 
 `examples/writetighter.json` registers a real tool — `writetighter`'s deterministic `lint` — so you can watch a genuine CLI (positional arg, `--kind` flag, enum) flow through the pipeline.
 
+`examples/scratchdb.json` registers two tools over one scratch SQLite
+database: `scratch_query` reads it and `scratch_exec` writes it. It is the
+stdin-binding example: the SQL rides stdin, the manifest forwards
+`POO_SCRATCH_DB` through an `env?:` binding (present only when the host has
+it), and `session:id` resolves through the scoped resolver the host passes —
+a host that cannot name the session refuses the call. Splitting read from
+write lets a permission rule allow one and ask about the other.
+
 Subscribe as an MCP server:
 
 ```sh
