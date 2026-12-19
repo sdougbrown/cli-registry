@@ -19,6 +19,41 @@ Adding features to a harness normally requires one of two approaches:
 standard MCP tool descriptor; anything that already runs processes can consume
 it. MCP without the server; a skill with typed parameters.
 
+## Install
+
+Releases ship both `cli-registry` and `cli-registry-mcp`.
+
+### Homebrew (macOS)
+
+```sh
+brew install sdougbrown/tap/cli-registry
+```
+
+### mise (macOS and Linux)
+
+```sh
+mise use -g github:sdougbrown/cli-registry
+```
+
+### Install script (macOS and Linux)
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/sdougbrown/cli-registry/main/install.sh | sh
+```
+
+The script downloads the release archive for your platform, verifies its SHA-256 checksum, and installs both binaries to `~/.local/bin` (override with `BINDIR=/usr/local/bin`).
+
+### Linux packages (`.deb` / `.rpm`)
+
+Download `.deb` or `.rpm` packages from [GitHub Releases](https://github.com/sdougbrown/cli-registry/releases/latest).
+
+### Go install
+
+```sh
+go install github.com/sdougbrown/cli-registry/cmd/cli-registry@latest
+go install github.com/sdougbrown/cli-registry/cmd/cli-registry-mcp@latest
+```
+
 ## Quickstart
 
 ```sh

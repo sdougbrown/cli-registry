@@ -81,3 +81,37 @@ changelog:
 release:
   draft: false
   prerelease: auto
+
+homebrew_casks:
+  - name: cli-registry
+    directory: Casks
+    homepage: https://github.com/sdougbrown/cli-registry
+    description: "Turn pre-registered CLI commands into typed tool calls and MCP tools"
+    binaries:
+      - cli-registry
+      - cli-registry-mcp
+    repository:
+      owner: sdougbrown
+      name: homebrew-tap
+      branch: main
+      token: '{{ index .Env "HOMEBREW_TAP_GITHUB_TOKEN" }}'
+    skip_upload: '{{ if not (index .Env "HOMEBREW_TAP_GITHUB_TOKEN") }}true{{ else }}auto{{ end }}'
+    hooks:
+      post:
+        install_steps: |
+          on_macos do
+            run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{ .StagedPath }}/cli-registry"]
+            run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{ .StagedPath }}/cli-registry-mcp"]
+          end
+
+nfpms:
+  - id: cli-registry
+    package_name: cli-registry
+    vendor: sdougbrown
+    homepage: https://github.com/sdougbrown/cli-registry
+    maintainer: Doug Brown <doug@github.douggo.com>
+    description: Turn pre-registered CLI commands into typed tool calls and MCP tools
+    license: Apache-2.0
+    formats:
+      - deb
+      - rpm
