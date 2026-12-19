@@ -109,7 +109,7 @@ nfpms:
     package_name: cli-registry
     vendor: sdougbrown
     homepage: https://github.com/sdougbrown/cli-registry
-    maintainer: Doug Brown <https://github.com/sdougbrown>
+    maintainer: Doug Brown <doug@github.douggo.com>
     description: Turn pre-registered CLI commands into typed tool calls and MCP tools
     license: Apache-2.0
     formats:
