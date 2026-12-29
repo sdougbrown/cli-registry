@@ -36,7 +36,6 @@ jobs:
       - name: Mint Homebrew tap GitHub App token
         id: homebrew_token
         if: steps.app_check.outputs.enabled == 'true'
-        continue-on-error: true
         uses: actions/create-github-app-token@v2
         with:
           app-id: ${{ secrets.RELEASE_APP_ID }}
@@ -47,7 +46,6 @@ jobs:
       - name: Mint Scoop bucket GitHub App token
         id: scoop_token
         if: steps.app_check.outputs.enabled == 'true'
-        continue-on-error: true
         uses: actions/create-github-app-token@v2
         with:
           app-id: ${{ secrets.RELEASE_APP_ID }}
