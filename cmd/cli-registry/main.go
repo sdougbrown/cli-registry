@@ -4,7 +4,7 @@
 //	cli-registry run [-registry FILE]... TOOL [ARGS_JSON]
 //
 // Registry paths come from repeatable -registry flags, the CLI_REGISTRY
-// environment variable (colon-separated), or trailing positional arguments
+// environment variable (OS path-list separated), or trailing positional arguments
 // (validate only). A path of "-" reads one manifest from stdin. run requires
 // the tool name as its first positional and optional JSON args as the second.
 package main
@@ -16,6 +16,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/sdougbrown/cli-registry"
@@ -65,7 +66,7 @@ func parseReg(flagset *flag.FlagSet, positional []string) ([]string, []string, e
 	paths := []string{}
 	paths = append(paths, regs...)
 	if env := os.Getenv("CLI_REGISTRY"); env != "" {
-		paths = append(paths, strings.Split(env, ":")...)
+		paths = append(paths, filepath.SplitList(env)...)
 	}
 	return paths, flagset.Args(), nil
 }

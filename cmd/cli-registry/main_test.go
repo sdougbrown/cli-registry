@@ -1,12 +1,38 @@
 package main
 
 import (
+	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 )
+
+// TestHelperEcho is re-invoked by tests as a portable echo command so they do
+// not depend on a standalone echo executable in PATH.
+func TestHelperEcho(t *testing.T) {
+	if os.Getenv("CLI_REGISTRY_TEST_ECHO") != "1" {
+		return
+	}
+	for i, arg := range os.Args {
+		if arg == "--" {
+			fmt.Println(strings.Join(os.Args[i+1:], " "))
+			os.Exit(0)
+		}
+	}
+	os.Exit(0)
+}
+
+func echoCommandJSON(t *testing.T) string {
+	t.Helper()
+	b, err := json.Marshal([]string{os.Args[0], "-test.run=^TestHelperEcho$", "--"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
 
 func writeManifest(t *testing.T, content string) string {
 	t.Helper()
@@ -19,19 +45,20 @@ func writeManifest(t *testing.T, content string) string {
 
 func goodRegistry(t *testing.T) string {
 	t.Helper()
-	return writeManifest(t, `{
+	return writeManifest(t, fmt.Sprintf(`{
 		"version": 1,
 		"tools": {
 			"say": {
 				"description": "echo a message",
-				"command": ["echo"],
+				"command": %s,
+				"env": {"CLI_REGISTRY_TEST_ECHO": "1"},
 				"timeout": "10s",
 				"inputSchema": {"type":"object","properties":{"message":{"type":"string"}},"additionalProperties":false,"required":["message"]},
 				"bindings": [{"property":"message","style":"positional"}],
 				"output": {"mode":"raw"}
 			}
 		}
-	}`)
+	}`, echoCommandJSON(t)))
 }
 
 func TestCmdValidate(t *testing.T) {
@@ -85,7 +112,19 @@ func TestRunCapturesStdout(t *testing.T) {
 
 func TestCLIRegistryEnvFallback(t *testing.T) {
 	good := goodRegistry(t)
-	t.Setenv("CLI_REGISTRY", good)
+	second := writeManifest(t, fmt.Sprintf(`{
+		"version": 1,
+		"tools": {
+			"other": {
+				"description": "second tool",
+				"command": %s,
+				"timeout": "10s",
+				"inputSchema": {"type":"object","properties":{},"additionalProperties":false},
+				"output": {"mode":"raw"}
+			}
+		}
+	}`, echoCommandJSON(t)))
+	t.Setenv("CLI_REGISTRY", good+string(os.PathListSeparator)+second)
 	if rc := run([]string{"validate"}); rc != 0 {
 		t.Fatalf("validate via env: rc=%d", rc)
 	}

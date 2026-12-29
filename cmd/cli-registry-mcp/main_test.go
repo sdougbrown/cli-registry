@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -13,6 +15,30 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
+
+// TestHelperEcho is re-invoked by tests as a portable echo command so they do
+// not depend on standalone Unix utilities in PATH.
+func TestHelperEcho(t *testing.T) {
+	if os.Getenv("CLI_REGISTRY_TEST_ECHO") != "1" {
+		return
+	}
+	for i, arg := range os.Args {
+		if arg == "--" {
+			fmt.Println(strings.Join(os.Args[i+1:], " "))
+			os.Exit(0)
+		}
+	}
+	os.Exit(0)
+}
+
+func echoCommandJSON(extra ...string) string {
+	cmd := append([]string{os.Args[0], "-test.run=^TestHelperEcho$", "--"}, extra...)
+	b, err := json.Marshal(cmd)
+	if err != nil {
+		panic(err)
+	}
+	return string(b)
+}
 
 func writeRegistry(t *testing.T, toolJSON string) string {
 	t.Helper()
@@ -29,12 +55,13 @@ func writeRawRegistry(t *testing.T, content string) string {
 }
 
 // scopedRegistry gates one tool on a condition the consumer supplies at load.
-const scopedRegistry = `{
+func scopedRegistry() string {
+	return fmt.Sprintf(`{
 	"version": 1,
 	"tools": {
-		"gh-pr-view": {"description":"list pull requests","command":["echo","list"],"timeout":"10s",
+		"gh-pr-view": {"description":"list pull requests","command":%s,"timeout":"10s",
 			"inputSchema":{"type":"object","properties":{},"additionalProperties":false},"output":{"mode":"raw"}},
-		"gh-pr-edit": {"description":"edit a pull request","command":["echo","edit"],"timeout":"10s",
+		"gh-pr-edit": {"description":"edit a pull request","command":%s,"timeout":"10s",
 			"inputSchema":{"type":"object","properties":{},"additionalProperties":false},"output":{"mode":"raw"}}
 	},
 	"availability": {
@@ -45,12 +72,13 @@ const scopedRegistry = `{
 			 "reason": "the profile is read-only"}
 		]
 	}
-}`
+}`, echoCommandJSON("list"), echoCommandJSON("edit"))
+}
 
 func sayTool() string {
-	return `"say":{"description":"echo a message","command":["echo"],"timeout":"10s",
+	return fmt.Sprintf(`"say":{"description":"echo a message","command":%s,"env":{"CLI_REGISTRY_TEST_ECHO":"1"},"timeout":"10s",
 		"inputSchema":{"type":"object","properties":{"message":{"type":"string"}},"additionalProperties":false,"required":["message"]},
-		"bindings":[{"property":"message","style":"positional"}],"output":{"mode":"raw"}}`
+		"bindings":[{"property":"message","style":"positional"}],"output":{"mode":"raw"}}`, echoCommandJSON())
 }
 
 func connect(t *testing.T, srv *mcp.Server) (*mcp.Client, *mcp.ClientSession) {
@@ -138,8 +166,8 @@ func TestMCPListChangedOnReload(t *testing.T) {
 	}
 
 	// Now a second tool appears; reload + apply must emit list_changed.
-	nowTool := `"now":{"description":"timestamp","command":["date","+%s"],"timeout":"10s",
-		"inputSchema":{"type":"object","properties":{},"additionalProperties":false},"output":{"mode":"raw"}}`
+	nowTool := fmt.Sprintf(`"now":{"description":"timestamp","command":%s,"timeout":"10s",
+		"inputSchema":{"type":"object","properties":{},"additionalProperties":false},"output":{"mode":"raw"}}`, echoCommandJSON("now"))
 	content := `{"version":1,"tools":{` + sayTool() + `,` + nowTool + `}}`
 	if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
 		t.Fatal(err)

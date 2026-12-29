@@ -14,6 +14,7 @@ import (
 // tests run from any working directory.
 func exampleManifest(t *testing.T) string {
 	t.Helper()
+	ensureOnPath(t, "python3")
 	_, thisFile, _, _ := runtime.Caller(0)
 	return filepath.Join(filepath.Dir(thisFile), "examples", "fn.json")
 }
@@ -54,6 +55,7 @@ func TestExampleFnPlan(t *testing.T) {
 // file so the tests run from any working directory.
 func scratchdbManifest(t *testing.T) string {
 	t.Helper()
+	ensureOnPath(t, "sh")
 	_, thisFile, _, _ := runtime.Caller(0)
 	return filepath.Join(filepath.Dir(thisFile), "examples", "scratchdb.json")
 }

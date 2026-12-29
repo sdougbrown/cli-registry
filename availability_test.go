@@ -55,6 +55,7 @@ const availabilityFixture = `{
 
 func writeManifest(t *testing.T, body string) string {
 	t.Helper()
+	ensureOnPath(t, "echo", "gh")
 	dir := t.TempDir()
 	path := filepath.Join(dir, "r.json")
 	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
@@ -356,6 +357,7 @@ availability:
       reason: not on
 `
 	yamlBody := "version: 1\n" + toolBlock
+	ensureOnPath(t, "echo")
 	dir := t.TempDir()
 	path := filepath.Join(dir, "r.yaml")
 	if err := os.WriteFile(path, []byte(yamlBody), 0o644); err != nil {
@@ -443,6 +445,7 @@ func TestAvailabilityMergeWithToolOnlyFile(t *testing.T) {
 	// A sibling file without an availability block must not erase the block
 	// another file in the same directory declared; losing it would gate
 	// nothing and report every tool as available.
+	ensureOnPath(t, "echo", "gh")
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "a.json"), []byte(availabilityFixture), 0o644); err != nil {
 		t.Fatal(err)
@@ -652,6 +655,7 @@ func TestAvailabilityRejectsSiblingKeys(t *testing.T) {
 func TestAvailabilityMergesAcrossFiles(t *testing.T) {
 	// One manifest carries the availability block, a sibling carries only
 	// tools; Load must keep the gating.
+	ensureOnPath(t, "echo")
 	dir := t.TempDir()
 	gated := `"t": {"description": "d", "command": ["echo"], "timeout": "1s",
 		"inputSchema": {"type": "object", "properties": {}, "additionalProperties": false},

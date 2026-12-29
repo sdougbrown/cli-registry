@@ -2,11 +2,45 @@ package cliregistry
 
 import (
 	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 )
+
+// ensureOnPath makes each command name resolvable by exec.LookPath for the
+// duration of t without requiring Unix utilities or external tools on the host.
+// Tests that call it only load or plan manifests; they do not execute the stub.
+func ensureOnPath(t *testing.T, names ...string) {
+	t.Helper()
+	var missing []string
+	for _, name := range names {
+		if _, err := exec.LookPath(name); err != nil {
+			missing = append(missing, name)
+		}
+	}
+	if len(missing) == 0 {
+		return
+	}
+	dir := t.TempDir()
+	for _, name := range missing {
+		filename := name
+		if runtime.GOOS == "windows" {
+			filename += ".exe"
+		}
+		if err := os.WriteFile(filepath.Join(dir, filename), nil, 0o755); err != nil {
+			t.Fatalf("create stub %s: %v", filename, err)
+		}
+	}
+	path := dir
+	if cur := os.Getenv("PATH"); cur != "" {
+		path = dir + string(os.PathListSeparator) + cur
+	}
+	t.Setenv("PATH", path)
+}
 
 // waitForFile polls for path to appear. Fixtures use it to synchronise on
 // something the child has already done, instead of sleeping and hoping.

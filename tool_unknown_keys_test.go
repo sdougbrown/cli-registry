@@ -116,6 +116,7 @@ func TestUnknownNestedToolKeyIsRejectedAtLoad(t *testing.T) {
 // The rejection names the manifest file the tool came from, so a multi-file
 // load points at the file to fix.
 func TestUnknownToolKeyErrorNamesTheManifestFile(t *testing.T) {
+	ensureOnPath(t, "echo")
 	dir := t.TempDir()
 	bodies := map[string]string{
 		"a.json": `{"version":1,"tools":{"t":{"description":"d","command":["echo"],"timeout":"1s","inputSchema":{"type":"object","properties":{},"additionalProperties":false},"bindings":[]}}}`,
@@ -143,6 +144,7 @@ func TestUnknownToolKeyErrorNamesTheManifestFile(t *testing.T) {
 // a body may carry it redundantly. A matching name loads; a name that points
 // at another tool fails the load naming both spellings.
 func TestExplicitToolNameMustMatchItsKey(t *testing.T) {
+	ensureOnPath(t, "echo")
 	for _, tt := range []struct {
 		name, body string
 		wantErr    string
@@ -179,6 +181,7 @@ func TestExplicitToolNameMustMatchItsKey(t *testing.T) {
 // A well-formed tool body still loads with every supported key present, so
 // the strict decode adds no false rejections.
 func TestKnownToolKeysStillLoad(t *testing.T) {
+	ensureOnPath(t, "echo")
 	m := `{"version":1,"tools":{"t":{
 		"description":"d","command":["echo","-n"],"env":{"K":"V"},"cwd":{"mode":"inherit"},
 		"timeout":"2s",

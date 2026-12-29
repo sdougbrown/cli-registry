@@ -30,6 +30,7 @@ import (
 	"maps"
 	"net/http"
 	"os"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -58,7 +59,7 @@ func run(args []string) int {
 	}
 	paths := append([]string{}, regs...)
 	if env := os.Getenv("CLI_REGISTRY"); env != "" {
-		paths = append(paths, strings.Split(env, ":")...)
+		paths = append(paths, filepath.SplitList(env)...)
 	}
 	if len(paths) == 0 {
 		fmt.Fprintln(os.Stderr, "cli-registry-mcp: no registry paths (use -registry or CLI_REGISTRY)")
