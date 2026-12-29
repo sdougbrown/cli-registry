@@ -44,6 +44,17 @@ jobs:
           owner: sdougbrown
           repositories: homebrew-tap
 
+      - name: Mint Scoop bucket GitHub App token
+        id: scoop_token
+        if: steps.app_check.outputs.enabled == 'true'
+        continue-on-error: true
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ secrets.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          owner: sdougbrown
+          repositories: scoop-bucket
+
       - name: Run GoReleaser
         uses: goreleaser/goreleaser-action@v6
         with:
@@ -52,3 +63,4 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           HOMEBREW_TAP_GITHUB_TOKEN: ${{ steps.homebrew_token.outputs.token || secrets.HOMEBREW_TAP_GITHUB_TOKEN }}
+          SCOOP_BUCKET_GITHUB_TOKEN: ${{ steps.scoop_token.outputs.token || secrets.SCOOP_BUCKET_GITHUB_TOKEN }}

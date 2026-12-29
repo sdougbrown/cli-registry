@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"strings"
 	"sync/atomic"
@@ -149,7 +150,7 @@ func TestParseAvailability(t *testing.T) {
 }
 
 func TestMCPAvailabilityFiltersTools(t *testing.T) {
-	p := writeRawRegistry(t, scopedRegistry)
+	p := writeRawRegistry(t, scopedRegistry())
 	st := newScopedStore(t, p, map[string]any{"profile_side_effecting": false})
 	if _, err := st.reload(); err != nil {
 		t.Fatal(err)
@@ -176,7 +177,7 @@ func TestMCPAvailabilityFiltersTools(t *testing.T) {
 }
 
 func TestMCPHandlerRefusesToolTakenAwayBeforeRebind(t *testing.T) {
-	p := writeRawRegistry(t, scopedRegistry)
+	p := writeRawRegistry(t, scopedRegistry())
 	st := newScopedStore(t, p, map[string]any{"profile_side_effecting": true})
 	if _, err := st.reload(); err != nil {
 		t.Fatal(err)
@@ -211,7 +212,7 @@ func TestMCPHandlerRefusesToolTakenAwayBeforeRebind(t *testing.T) {
 }
 
 func TestMCPReloadRemovesVanishedTools(t *testing.T) {
-	p := writeRawRegistry(t, scopedRegistry)
+	p := writeRawRegistry(t, scopedRegistry())
 	st := newScopedStore(t, p, map[string]any{"profile_side_effecting": true})
 	if _, err := st.reload(); err != nil {
 		t.Fatal(err)
@@ -227,10 +228,10 @@ func TestMCPReloadRemovesVanishedTools(t *testing.T) {
 
 	// The manifest drops one tool and its availability block: the tool set
 	// must shrink to what the new manifests offer.
-	kept := `{"version":1,"tools":{"gh-pr-view":{"description":"list pull requests",
-		"command":["echo","list"],"timeout":"10s",
+	kept := fmt.Sprintf(`{"version":1,"tools":{"gh-pr-view":{"description":"list pull requests",
+		"command":%s,"timeout":"10s",
 		"inputSchema":{"type":"object","properties":{},"additionalProperties":false},
-		"output":{"mode":"raw"}}}}`
+		"output":{"mode":"raw"}}}}`, echoCommandJSON("list"))
 	if err := os.WriteFile(p, []byte(kept), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -295,7 +296,7 @@ func TestLogStateFollowsAReasonEdit(t *testing.T) {
 }
 
 func TestRunRejectsMissingAvailabilityInput(t *testing.T) {
-	p := writeRawRegistry(t, scopedRegistry)
+	p := writeRawRegistry(t, scopedRegistry())
 	if got := run([]string{"-registry", p}); got != 1 {
 		t.Fatalf("run without the declared condition: exit = %d, want 1", got)
 	}
@@ -330,8 +331,8 @@ func TestMCPUnchangedReloadKeepsTheToolListQuiet(t *testing.T) {
 	}
 
 	// One real change establishes the notification a client sees.
-	nowTool := `"now":{"description":"timestamp","command":["date","+%s"],"timeout":"10s",
-		"inputSchema":{"type":"object","properties":{},"additionalProperties":false},"output":{"mode":"raw"}}`
+	nowTool := fmt.Sprintf(`"now":{"description":"timestamp","command":%s,"timeout":"10s",
+		"inputSchema":{"type":"object","properties":{},"additionalProperties":false},"output":{"mode":"raw"}}`, echoCommandJSON("now"))
 	if err := os.WriteFile(p, []byte(`{"version":1,"tools":{`+sayTool()+`,`+nowTool+`}}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -370,12 +371,12 @@ func waitFor(t *testing.T, count *atomic.Int32, want int32) {
 }
 
 func TestMCPReloadRefusesChangedConditions(t *testing.T) {
-	p := writeRawRegistry(t, scopedRegistry)
+	p := writeRawRegistry(t, scopedRegistry())
 
 	// The manifests retype the condition. The inputs were typed against a
 	// boolean, and the flags cannot be re-read, so the reload is refused with
 	// the remedy instead of comparing a boolean against a string.
-	edited := strings.Replace(scopedRegistry, `"type": "boolean"`, `"type": "string"`, 1)
+	edited := strings.Replace(scopedRegistry(), `"type": "boolean"`, `"type": "string"`, 1)
 	if err := os.WriteFile(p, []byte(edited), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -392,7 +393,7 @@ func TestMCPReloadRefusesChangedConditions(t *testing.T) {
 }
 
 func TestMCPRefusalFollowsAReasonEdit(t *testing.T) {
-	p := writeRawRegistry(t, scopedRegistry)
+	p := writeRawRegistry(t, scopedRegistry())
 	st := newScopedStore(t, p, map[string]any{"profile_side_effecting": true})
 	srv := mcp.NewServer(&mcp.Implementation{Name: "cli-registry", Version: "dev"}, nil)
 	st.apply(srv)
@@ -409,7 +410,7 @@ func TestMCPRefusalFollowsAReasonEdit(t *testing.T) {
 
 	// A reason-only edit does not change what is offered, so the tool list
 	// stays put; the refusal a client reads must still be the new wording.
-	edited := strings.Replace(scopedRegistry, "the profile is read-only", "the profile offers no write tool", 1)
+	edited := strings.Replace(scopedRegistry(), "the profile is read-only", "the profile offers no write tool", 1)
 	if err := os.WriteFile(p, []byte(edited), 0o644); err != nil {
 		t.Fatal(err)
 	}
